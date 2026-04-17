@@ -1,195 +1,198 @@
 const express = require('express');
-const fetch = require('node-fetch'); 
-const cors = require('cors'); 
+const fetch = require('node-fetch');
+const cors = require('cors');
+
 const app = express();
+app.use(cors());
+app.use(express.json());
 
-app.use(cors()); 
-app.use(express.json()); // Support untuk request JSON
-
-// ==========================================
-// FUNGSI JEDA (NAFAS BUAT SERVER PUSATWA)
-// ==========================================
+// delay dipendekin biar nggak kena timeout vercel
 const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
+// helper headers biar nggak ngulang
+const getHeaders = () => ({
+  'accept': '*/*',
+  'authorization': process.env.WA_TOKEN,
+  'content-type': 'application/json',
+  'user-agent': 'Mozilla/5.0'
+});
+
 // ==========================================
-// ENDPOINT 1: MINTA KODE PAIRING
+// ROOT TEST (WAJIB BIAR GA ERROR DI ROOT)
+// ==========================================
+app.get('/', (req, res) => {
+  res.send('API HIDUP 🚀');
+});
+
+// ==========================================
+// 1. PAIR
 // ==========================================
 app.get('/api/pair', async (req, res) => {
+  try {
     const nomor = req.query.no;
-    const deviceName = req.query.name || 'WACUAN-WA-' + nomor; 
-    const modePilihan = req.query.mode || 'off'; 
+    if (!nomor) return res.status(400).json({ error: "Nomor kosong" });
 
-    if (!nomor) return res.status(400).json({ error: "Nomor WhatsApp tidak terdeteksi." });
+    const deviceName = req.query.name || 'WACUAN-' + nomor;
+    const mode = req.query.mode || 'off';
 
-    const headers = {
-        'accept': '*/*',
-        'authorization': process.env.WA_TOKEN, 
-        'content-type': 'application/json',
-        'user-agent': 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36'
-    };
+    const headers = getHeaders();
 
-    try {
-        // 1. DAFTAR DEVICE KE PUSATWA
-        const reqCreate = await fetch('https://pusatwa.com/api/user/devices', {
-            method: 'POST', headers: headers,
-            body: JSON.stringify({ name: deviceName })
-        });
-        const createData = await reqCreate.json();
-        const deviceId = createData.id || createData.data?.id;
+    const create = await fetch('https://pusatwa.com/api/user/devices', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ name: deviceName })
+    });
 
-        if (!deviceId) return res.status(400).json({ error: "Gagal membuat sesi (Cek Token WA_TOKEN di Vercel)" });
+    const createData = await create.json();
+    const deviceId = createData?.id || createData?.data?.id;
 
-        await delay(1500); 
-
-        // 2. BYPASS QR SEBELUM PAIRING
-        await fetch(`https://pusatwa.com/api/user/devices/${deviceId}/scan-qr`, { 
-            method: 'POST', headers: headers 
-        }).catch(() => {});
-
-        await delay(1000);
-
-        // 3. SET MODE AWAL
-        await fetch(`https://pusatwa.com/api/user/devices/${deviceId}/mode`, {
-            method: 'PUT', headers: headers, 
-            body: JSON.stringify({ mode: modePilihan })
-        }).catch(() => {});
-
-        await delay(1500);
-
-        // 4. EKSEKUSI AMBIL KODE PAIRING
-        const reqPair = await fetch(`https://pusatwa.com/api/user/devices/${deviceId}/pair`, {
-            method: 'POST', headers: headers, 
-            body: JSON.stringify({ phone: nomor })
-        });
-        const pairData = await reqPair.json();
-
-        res.json(pairData);
-
-    } catch (error) {
-        res.status(500).json({ error: "Gangguan Gateway API", detail: error.message });
+    if (!deviceId) {
+      return res.status(400).json({ error: "Gagal create device", data: createData });
     }
+
+    await delay(500);
+
+    await fetch(`https://pusatwa.com/api/user/devices/${deviceId}/scan-qr`, {
+      method: 'POST',
+      headers
+    }).catch(() => {});
+
+    await delay(500);
+
+    await fetch(`https://pusatwa.com/api/user/devices/${deviceId}/mode`, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({ mode })
+    }).catch(() => {});
+
+    await delay(500);
+
+    const pair = await fetch(`https://pusatwa.com/api/user/devices/${deviceId}/pair`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ phone: nomor })
+    });
+
+    const pairData = await pair.json();
+    res.json(pairData);
+
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
 // ==========================================
-// ENDPOINT 2: GENERATE QR CODE (FIXED)
+// 2. QR
 // ==========================================
 app.get('/api/qr', async (req, res) => {
-    const deviceName = req.query.name || 'WACUAN-QR-Session';
+  try {
+    const headers = getHeaders();
+    const name = req.query.name || 'WACUAN-QR';
 
-    const headers = {
-        'accept': '*/*',
-        'authorization': process.env.WA_TOKEN, 
-        'content-type': 'application/json',
-        'user-agent': 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36'
-    };
+    const create = await fetch('https://pusatwa.com/api/user/devices', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ name })
+    });
 
-    try {
-        // 1. DAFTAR DEVICE DULU KE PUSATWA
-        const reqCreate = await fetch('https://pusatwa.com/api/user/devices', {
-            method: 'POST', headers: headers,
-            body: JSON.stringify({ name: deviceName })
-        });
-        const createData = await reqCreate.json();
-        
-        // 🎯 AMBIL ID RESMI DARI RESPON PUSATWA
-        const deviceId = createData.id || createData.data?.id;
+    const data = await create.json();
+    const id = data?.id || data?.data?.id;
 
-        if (!deviceId) return res.status(400).json({ error: "Gagal membuat sesi perangkat dari PusatWA" });
+    if (!id) return res.json(data);
 
-        await delay(1500);
+    await delay(500);
 
-        // 2. TRIGGER POST SCAN-QR (Bikin sesi QR di WA aktif)
-        await fetch(`https://pusatwa.com/api/user/devices/${deviceId}/scan-qr`, {
-            method: 'POST', headers: headers
-        }).catch((err) => console.error("Gagal trigger POST scan-qr", err));
+    await fetch(`https://pusatwa.com/api/user/devices/${id}/scan-qr`, {
+      method: 'POST',
+      headers
+    });
 
-        await delay(2000); // Wajib tunggu 2 detik biar WA selesai render gambar QR
+    await delay(1000);
 
-        // 3. GET GAMBAR QR-NYA
-        const reqQr = await fetch(`https://pusatwa.com/api/user/devices/${deviceId}/qr`, {
-            method: 'GET', headers: headers
-        });
-        const qrData = await reqQr.json();
+    const qr = await fetch(`https://pusatwa.com/api/user/devices/${id}/qr`, {
+      method: 'GET',
+      headers
+    });
 
-        res.json(qrData);
+    const qrData = await qr.json();
+    res.json(qrData);
 
-    } catch (error) {
-        res.status(500).json({ error: "Gangguan Gateway API", detail: error.message });
-    }
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
-// =======================================================
-// ENDPOINT 3: GET DEVICES STATS (GLOBAL SYNC DASHBOARD)
-// =======================================================
+// ==========================================
+// 3. DEVICES (FIX TOKEN ERROR)
+// ==========================================
 app.get('/api/devices', async (req, res) => {
-    try {
-        const response = await fetch('https://pusatwa.com/api/user/devices', {
-            method: 'GET',
-            headers: { 'accept': '*/*', 'authorization': tokenkontol }
-        });
-        const data = await response.json();
-        // Langsung lempar balasan array perangkat ke front-end buat dibaca sent & delivered-nya
-        res.json(data);
-    } catch (error) {
-        res.status(500).json({ error: "Gagal mengambil data perangkat dari PusatWA" });
-    }
+  try {
+    const response = await fetch('https://pusatwa.com/api/user/devices', {
+      method: 'GET',
+      headers: getHeaders()
+    });
+
+    const data = await response.json();
+    res.json(data);
+
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
-// =======================================================
-// ENDPOINT 4: UBAH MODE (SPEED)
-// =======================================================
+// ==========================================
+// 4. MODE
+// ==========================================
 app.get('/api/mode', async (req, res) => {
-    const deviceId = req.query.id;
-    const modePilihan = req.query.mode;
+  try {
+    const { id, mode } = req.query;
+    if (!id || !mode) return res.status(400).json({ error: "id/mode kosong" });
 
-    if (!deviceId || !modePilihan) return res.status(400).json({ error: "Device ID dan Mode wajib diisi" });
+    const response = await fetch(`https://pusatwa.com/api/user/devices/${id}/mode`, {
+      method: 'PUT',
+      headers: getHeaders(),
+      body: JSON.stringify({ mode })
+    });
 
-    try {
-        const response = await fetch(`https://pusatwa.com/api/user/devices/${deviceId}/mode`, {
-            method: 'PUT',
-            headers: { 'accept': '*/*', 'authorization': process.env.WA_TOKEN, 'content-type': 'application/json' },
-            body: JSON.stringify({ mode: modePilihan })
-        });
-        const data = await response.json();
-        res.json(data);
-    } catch (error) {
-        res.status(500).json({ error: "Gagal mengubah mode perangkat" });
-    }
+    const data = await response.json();
+    res.json(data);
+
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
-// =======================================================
-// ENDPOINT 5: CHECK STATUS (CADANGAN)
-// =======================================================
+// ==========================================
+// 5. STATUS
+// ==========================================
 app.get('/api/check-status', async (req, res) => {
-    const deviceName = req.query.id; 
+  try {
+    const name = req.query.id;
+    if (!name) return res.status(400).json({ error: "ID kosong" });
 
-    if (!deviceName) return res.status(400).json({ error: "ID Device kosong" });
+    const response = await fetch('https://pusatwa.com/api/user/devices', {
+      headers: getHeaders()
+    });
 
-    try {
-        const response = await fetch('https://pusatwa.com/api/user/devices', {
-            method: 'GET',
-            headers: { 'accept': '*/*', 'authorization': process.env.WA_TOKEN }
-        });
-        const data = await response.json();
-        
-        const devices = data.data || data; 
-        
-        if (!Array.isArray(devices)) {
-            return res.json({ status: 'pending' });
-        }
+    const data = await response.json();
+    const devices = data.data || data;
 
-        const matchedDevice = devices.find(d => d.name === deviceName);
+    if (!Array.isArray(devices)) return res.json({ status: 'pending' });
 
-        if (matchedDevice && matchedDevice.status === 'connected') {
-            res.json({ status: 'connected', real_id: matchedDevice.id });
-        } else {
-            res.json({ status: 'pending' });
-        }
+    const found = devices.find(d => d.name === name);
 
-    } catch (error) {
-        res.status(500).json({ error: "Gagal cek status" });
+    if (found?.status === 'connected') {
+      return res.json({ status: 'connected', real_id: found.id });
     }
+
+    res.json({ status: 'pending' });
+
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
-// Vercel Serverless Export
-module.exports = app;
+// ==========================================
+// VERCEL HANDLER (INI WAJIB)
+// ==========================================
+module.exports = (req, res) => app(req, res);
